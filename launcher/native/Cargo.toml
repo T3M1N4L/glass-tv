@@ -1,0 +1,21 @@
+[package]
+name = "glass"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The launcher's pixel work: glass, blurs and wallpaper shading"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# The Java-facing half on a computer, where parity/ stands in for Android's libjnigraphics.
+host-jni = []
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+# A bug must surface as a Java exception, not take the home screen down, so panics unwind to jni.rs.
+panic = "unwind"

@@ -1,0 +1,14 @@
+# Yours: fonts, icons, wallpapers, keys, and what was changed on your TV
+launcher/private/
+launcher/debug.keystore
+backup/
+shots/
+
+# Built
+launcher/build/
+.DS_Store
+__pycache__/
+extras/apple-music/build/
+extras/apple-music/signing.keystore
+.ask
+phone.key

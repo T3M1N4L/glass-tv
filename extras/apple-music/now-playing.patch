@@ -1,0 +1,337 @@
+diff --git a/.gitignore b/.gitignore
+index dcdcd73..340d2ca 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -3,3 +3,5 @@ build-dev/
+ shots/
+ local.mk
+ .DS_Store
++
++signing.keystore
+diff --git a/AndroidManifest.xml b/AndroidManifest.xml
+index bdda99f..ce10b37 100644
+--- a/AndroidManifest.xml
++++ b/AndroidManifest.xml
+@@ -11,6 +11,8 @@
+ 
+     <uses-permission android:name="android.permission.INTERNET" />
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
++    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
++    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+ 
+     <application
+         android:label="@string/app_name"
+@@ -35,5 +37,6 @@
+                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+             </intent-filter>
+         </activity>
++        <service android:name=".Player" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+     </application>
+ </manifest>
+diff --git a/Makefile b/Makefile
+index 0d5a8a5..9b13833 100644
+--- a/Makefile
++++ b/Makefile
+@@ -43,7 +43,7 @@ $(APK): AndroidManifest.xml $(SRC) $(RES) $(ASSETS)
+ 	$(BT)/d8 --release --min-api 29 --lib $(PLATFORM) --output $(B) $$(find $(B)/classes -name '*.class')
+ 	cd $(B) && zip -q app.unsigned.apk classes.dex
+ 	$(BT)/zipalign -f -p 4 $(B)/app.unsigned.apk $(B)/app.aligned.apk
+-	$(BT)/apksigner sign --ks $(KEYSTORE) --ks-pass pass:android --ks-key-alias androiddebugkey \
++	$(BT)/apksigner sign --ks $(KEYSTORE) --ks-pass pass:android --ks-key-alias tvhome \
+ 		--key-pass pass:android --out $@ $(B)/app.aligned.apk
+ 	@ls -lh $@
+ 
+diff --git a/build.sh b/build.sh
+new file mode 100755
+index 0000000..acf6492
+--- /dev/null
++++ b/build.sh
+@@ -0,0 +1,8 @@
++#!/usr/bin/env bash
++# Builds this copy of AMTV and, with an adb serial, installs it:  ./build.sh <tv address:port>
++set -euo pipefail
++cd "$(dirname "$0")"
++SDK="${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}"
++export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@17}"
++make SDK="$SDK" BT="$SDK/build-tools/34.0.0" PLATFORM="$SDK/platforms/android-34/android.jar" KEYSTORE="$PWD/signing.keystore" JAVA_HOME="$JAVA_HOME"
++[ $# -eq 0 ] || { "$SDK/platform-tools/adb" -s "$1" install -r build/amtv.apk; "$SDK/platform-tools/adb" -s "$1" shell cmd package compile -m speed -f com.megarohas.amtv; }
+diff --git a/res/raw/tv_session.js b/res/raw/tv_session.js
+new file mode 100644
+index 0000000..7230c2b
+--- /dev/null
++++ b/res/raw/tv_session.js
+@@ -0,0 +1,28 @@
++// Reports the current song to the app (Bridge.nowPlaying), which passes it to the TV.
++(function () {
++  const T = window.__tv, native = window.AmtvNative;
++  if (!T || !native || !native.nowPlaying || window.__amtvSession) return;
++  window.__amtvSession = true;
++  let last = '', base = 0, at = 0, on = false;
++  const GOING = [2, 6, 8, 9];   // playing, seeking, waiting, stalled
++  function send() {
++    const mk = T.mk(); if (!mk) return;
++    const np = mk.nowPlayingItem, a = (np && np.attributes) || {};
++    // Between two songs the state passes through loading and ended: keep what it was, or it would flicker.
++    const s = mk.playbackState;
++    if (GOING.includes(s)) on = true; else if (![1, 5].includes(s)) on = false;
++    base = mk.currentPlaybackTime || 0; at = performance.now();
++    const art = a.artwork || (np && np.artwork);
++    const o = { title: np ? a.name || np.title || '' : '', artist: a.artistName || (np && np.artistName) || '', album: a.albumName || '',
++      art: art ? T.art(art, 512) || '' : '', duration: Math.round(a.durationInMillis || (mk.currentPlaybackDuration || 0) * 1000), position: Math.round(base * 1000), playing: on };
++    const j = JSON.stringify(o); if (j !== last) { last = j; native.nowPlaying(j); }
++  }
++  (function hook(tries) {
++    const mk = T.mk && T.mk();
++    if (!mk) { if (tries) setTimeout(() => hook(tries - 1), 1000); return; }
++    for (const e of ['nowPlayingItemDidChange', 'playbackStateDidChange', 'playbackDurationDidChange']) mk.addEventListener(e, () => setTimeout(send, 0));
++    // Only when it isn't where it should be by now, after a seek for one.
++    mk.addEventListener('playbackTimeDidChange', () => { if (Math.abs((mk.currentPlaybackTime || 0) - base - (on ? (performance.now() - at) / 1000 : 0)) > 2) send(); });
++    send();
++  })(120);
++})();
+diff --git a/res/values/strings.xml b/res/values/strings.xml
+index 990ceef..3fc8669 100644
+--- a/res/values/strings.xml
++++ b/res/values/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="app_name">AMTV</string>
++    <string name="app_name">Apple Music</string>
+     <string name="status_starting">Starting…</string>
+     <string name="status_opening">Opening Apple Music…</string>
+     <string name="status_interface">Loading the interface…</string>
+diff --git a/src/com/megarohas/amtv/MainActivity.java b/src/com/megarohas/amtv/MainActivity.java
+index 1e02747..594bcf4 100644
+--- a/src/com/megarohas/amtv/MainActivity.java
++++ b/src/com/megarohas/amtv/MainActivity.java
+@@ -72,23 +72,18 @@ public class MainActivity extends Activity {
+     private FrameLayout root;
+     private final Runnable splashTimeout = this::hideSplash;
+     private int splashGen;                                    // which showing of the splash a "ready" lifts
+-    private boolean started, dreaming;
+     private volatile boolean screenReader;                    // TalkBack & co are on: they read the page itself
+     private final AccessibilityManager.AccessibilityStateChangeListener a11yChanged = on -> checkScreenReader();
+     private final AccessibilityManager.TouchExplorationStateChangeListener touchChanged = on -> checkScreenReader();
+ 
+-    // Leaving the app pauses the music; the TV's screensaver (a "dream") does not count as leaving.
+-    private final BroadcastReceiver dreams = new BroadcastReceiver() {
++    // The music goes on behind other screens (see Player) and pauses when the TV is turned off.
++    private final BroadcastReceiver screenOff = new BroadcastReceiver() {
+         @Override
+         public void onReceive(Context c, Intent i) {
+-            dreaming = Intent.ACTION_DREAMING_STARTED.equals(i.getAction());
++            Log.i(TAG, "the TV went off: pause");
++            web.evaluateJavascript("try{MusicKit.getInstance().pause()}catch(e){}", null);
+         }
+     };
+-    private final Runnable pauseIfLeft = () -> {
+-        if (started || dreaming) return;
+-        Log.i(TAG, "left the app: pause");
+-        web.evaluateJavascript("try{MusicKit.getInstance().pause()}catch(e){}", null);
+-    };
+     private String storefrontReload;                          // the storefront the site was reopened in
+     private String pendingPlay;                               // `--es play ra.…`, kept until the page takes it
+ 
+@@ -120,31 +115,21 @@ public class MainActivity extends Activity {
+         // re-running the scripts would tear the interface down and build it again.
+         signinJs = raw("signin");
+         pageJs = "window.__amtvVersion=" + js(versionName()) + ";\nif(!window.__amtvLoaded){window.__amtvLoaded=true;\n" + raw("page") + "\n" + raw("brand") + "\n" + raw("tv_i18n") + "\n" + raw("tv_core")
+-                + "\n" + raw("tv_screens") + "\n" + raw("tv_player") + "\nwindow.__tv&&__tv.boot();\n}";
++                + "\n" + raw("tv_screens") + "\n" + raw("tv_player") + "\nwindow.__tv&&__tv.boot();\n" + raw("tv_session") + "\n}";
+         web.loadUrl(home());
+         playFrom(getIntent());
+-        IntentFilter f = new IntentFilter(Intent.ACTION_DREAMING_STARTED);
+-        f.addAction(Intent.ACTION_DREAMING_STOPPED);
+-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(dreams, f, Context.RECEIVER_NOT_EXPORTED);
+-        else registerReceiver(dreams, f);
++        Player.open(this, code -> web.evaluateJavascript(code, null));
++        IntentFilter f = new IntentFilter(Intent.ACTION_SCREEN_OFF);
++        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenOff, f, Context.RECEIVER_NOT_EXPORTED);
++        else registerReceiver(screenOff, f);
+     }
+ 
+     @Override
+     protected void onStart() {
+         super.onStart();
+-        started = true;
+-        pages.removeCallbacks(pauseIfLeft);
+         checkScreenReader();                                  // turned on in Settings meanwhile
+     }
+ 
+-    // The dream broadcast can land just after onStop: decide a moment later.
+-    @Override
+-    protected void onStop() {
+-        super.onStop();
+-        started = false;
+-        pages.postDelayed(pauseIfLeft, 1200);
+-    }
+-
+     // Already running (singleTask): a voice command or adb asking for something to play.
+     @Override
+     protected void onNewIntent(Intent i) {
+@@ -663,6 +648,12 @@ public class MainActivity extends Activity {
+             runOnUiThread(() -> pendingPlay = null);
+         }
+ 
++        /** The current song, for the TV's home screen and remotes. */
++        @JavascriptInterface
++        public void nowPlaying(String json) {
++            if (json != null && json.length() < 4000) runOnUiThread(() -> Player.report(json));
++        }
++
+         /** Music is playing: keep the screen on so the TV's screensaver doesn't cover the player. */
+         @JavascriptInterface
+         public void playing(boolean on) {
+@@ -922,7 +913,8 @@ public class MainActivity extends Activity {
+ 
+     @Override
+     protected void onDestroy() {
+-        unregisterReceiver(dreams);
++        unregisterReceiver(screenOff);
++        Player.close();
+         AccessibilityManager am = (AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+         am.removeAccessibilityStateChangeListener(a11yChanged);
+         am.removeTouchExplorationStateChangeListener(touchChanged);
+diff --git a/src/com/megarohas/amtv/Player.java b/src/com/megarohas/amtv/Player.java
+new file mode 100644
+index 0000000..483a67a
+--- /dev/null
++++ b/src/com/megarohas/amtv/Player.java
+@@ -0,0 +1,136 @@
++package com.megarohas.amtv;
++
++import android.app.Notification;
++import android.app.NotificationChannel;
++import android.app.NotificationManager;
++import android.app.PendingIntent;
++import android.app.Service;
++import android.content.Context;
++import android.content.Intent;
++import android.content.pm.ServiceInfo;
++import android.graphics.Bitmap;
++import android.graphics.BitmapFactory;
++import android.media.MediaMetadata;
++import android.media.session.MediaSession;
++import android.media.session.PlaybackState;
++import android.net.Uri;
++import android.os.Handler;
++import android.os.IBinder;
++import android.os.Looper;
++import android.os.SystemClock;
++import android.util.Log;
++
++import org.json.JSONObject;
++
++import java.io.InputStream;
++import java.net.HttpURLConnection;
++import java.net.URL;
++
++/**
++ * Tells the TV what is playing, so home screens and remotes can show and control it, and keeps the
++ * app alive while the music goes on behind another screen.
++ */
++public final class Player extends Service {
++    interface Controls { void run(String js); }
++
++    private static final long KEEP_PAUSED_MS = 10 * 60 * 1000;
++    private static final long CAN = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
++            | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_STOP;
++    private static final Handler MAIN = new Handler(Looper.getMainLooper());
++
++    private static MediaSession session;
++    private static Context app;
++    private static Bitmap art;
++    private static String artUrl = "", title = "", artist = "", album = "";
++    private static long duration;
++    private static boolean playing;
++    private static final Runnable END = () -> app.stopService(new Intent(app, Player.class));
++
++    // ---- what the page reports (main thread)
++
++    static void open(Context c, Controls page) {
++        app = c.getApplicationContext();
++        if (session != null) session.release();
++        session = new MediaSession(app, "Apple Music");
++        session.setSessionActivity(PendingIntent.getActivity(app, 0, new Intent(app, MainActivity.class), PendingIntent.FLAG_IMMUTABLE));
++        session.setCallback(new MediaSession.Callback() {
++            @Override public void onPlay() { page.run("window.__tv&&__tv.command('play')"); }
++            @Override public void onPause() { page.run("window.__tv&&__tv.command('pause')"); }
++            @Override public void onStop() { onPause(); }
++            @Override public void onSkipToNext() { page.run("window.__tv&&__tv.command('next')"); }
++            @Override public void onSkipToPrevious() { page.run("window.__tv&&__tv.command('prev')"); }
++            @Override public void onSeekTo(long ms) { page.run("try{MusicKit.getInstance().seekToTime(" + Math.max(0, ms / 1000) + ")}catch(e){}"); }
++        }, MAIN);
++    }
++
++    static void close() {
++        if (session == null) return;
++        session.release();
++        session = null;
++        MAIN.removeCallbacks(END);
++        END.run();
++    }
++
++    static void report(String json) {
++        if (session == null) return;
++        try {
++            JSONObject o = new JSONObject(json);
++            String t = o.optString("title");
++            if (t.isEmpty()) { session.setActive(false); return; }
++            String url = o.optString("art");
++            boolean fresh = !(t.equals(title) && url.equals(artUrl) && o.optString("artist").equals(artist) && o.optLong("duration") == duration);
++            title = t; artist = o.optString("artist"); album = o.optString("album"); duration = o.optLong("duration");
++            if (!url.equals(artUrl)) { artUrl = url; art = null; fetch(url); }
++            if (fresh) describe();
++            playing = o.optBoolean("playing");
++            session.setPlaybackState(new PlaybackState.Builder().setActions(CAN)
++                    .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, o.optLong("position"), playing ? 1f : 0f, SystemClock.elapsedRealtime()).build());
++            session.setActive(true);
++            MAIN.removeCallbacks(END);
++            if (!playing) MAIN.postDelayed(END, KEEP_PAUSED_MS);
++            else app.startForegroundService(new Intent(app, Player.class));
++        } catch (Exception e) {   // includes not being allowed to start from the background
++            Log.w("amtv", "now playing", e);
++        }
++    }
++
++    private static void describe() {
++        MediaMetadata.Builder b = new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, title)
++                .putString(MediaMetadata.METADATA_KEY_ARTIST, artist).putString(MediaMetadata.METADATA_KEY_ALBUM, album)
++                .putLong(MediaMetadata.METADATA_KEY_DURATION, duration);
++        if (art != null) b.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
++        session.setMetadata(b.build());
++    }
++
++    /** The cover, from Apple's picture servers only. */
++    private static void fetch(String url) {
++        Uri u = Uri.parse(url);
++        if (!"https".equals(u.getScheme()) || u.getHost() == null || !u.getHost().endsWith(".mzstatic.com")) return;
++        new Thread(() -> {
++            Bitmap got = null;
++            try {
++                HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
++                h.setConnectTimeout(8000);
++                h.setReadTimeout(8000);
++                try (InputStream in = h.getInputStream()) { got = BitmapFactory.decodeStream(in); } finally { h.disconnect(); }
++            } catch (Exception e) { Log.w("amtv", "cover: " + e); }
++            Bitmap b = got;
++            MAIN.post(() -> { if (b != null && url.equals(artUrl) && session != null) { art = b; describe(); } });
++        }).start();
++    }
++
++    // ---- the service
++
++    @Override public IBinder onBind(Intent i) { return null; }
++
++    @Override
++    public int onStartCommand(Intent i, int flags, int id) {
++        NotificationManager m = getSystemService(NotificationManager.class);
++        m.createNotificationChannel(new NotificationChannel("music", "Music", NotificationManager.IMPORTANCE_LOW));
++        Notification.Builder n = new Notification.Builder(this, "music").setSmallIcon(android.R.drawable.ic_media_play).setContentTitle(title).setContentText(artist).setOngoing(true);
++        if (session != null) n.setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()));
++        startForeground(1, n.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
++        if (session == null) stopSelf();
++        return START_NOT_STICKY;
++    }
++}

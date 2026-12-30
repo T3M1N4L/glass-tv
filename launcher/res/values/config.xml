@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Launcher settings. Copy to launcher/private/config.xml to keep your own, then run launcher/build.sh.
+  Package names: adb shell pm list packages
+-->
+<resources>
+    <!-- App order. The first row (see "columns") sits in the glass dock, the rest continue on the
+         rows below. Apps that aren't installed are skipped; installed apps that aren't listed
+         here are added at the end by name, so nothing ever goes missing. -->
+    <string-array name="dock_apps">
+        <!-- Dock -->
+        <item>com.google.android.youtube.tv</item>
+        <item>com.netflix.ninja</item>
+        <item>com.disney.disneyplus</item>
+        <item>com.amazon.amazonvideo.livingroom</item>
+        <item>com.spotify.tv.android</item>
+        <item>com.plexapp.android</item>
+        <!-- After that -->
+        <item>com.apple.atve.androidtv.appletv</item>
+        <item>com.google.android.videos</item>
+        <item>com.google.android.play.games</item>
+        <item>com.android.vending</item>
+        <item>com.android.tv.settings</item>
+    </string-array>
+
+    <!-- Never shown: other home screens, the setup wizard and Android's placeholder activities.
+         Don't list real apps here. The launcher always leaves itself out. -->
+    <string-array name="hidden_apps">
+        <item>com.google.android.apps.tv.launcherx</item>
+        <item>com.google.android.tvlauncher</item>
+        <item>com.google.android.tungsten.setupwraith</item>
+        <item>com.android.tv.frameworkpackagestubs</item>
+        <!-- Only a shortcut that opens app.intra, which is shown itself. -->
+        <item>de.eye_interactive.atvl.intra</item>
+    </string-array>
+
+    <!-- The TV's Live TV / tuner app, listed in the top-right menu. Empty on a Chromecast, which has
+         no tuner. Common ones: com.tcl.tv (TCL), com.mediatek.wwtv.tvcenter (Xiaomi, many MediaTek
+         sets), com.google.android.tv (Google Live Channels), com.sony.dtv.tvx (Sony). -->
+    <string name="live_tv_package" translatable="false"></string>
+
+    <!-- The manufacturer's own source picker, used if switching to an input directly fails.
+         TCL: com.tcl.suspension. -->
+    <string name="input_picker_package" translatable="false"></string>
+
+    <!-- Apps per row. 6 matches Apple TV. -->
+    <integer name="columns">6</integer>
+</resources>

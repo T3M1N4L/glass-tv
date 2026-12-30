@@ -1,0 +1,23 @@
+# TCL sets, on top of google.txt. From a TCL G07 on Android 11, by Mihir Gupta.
+
+# Tracking, accounts, pop-ups and ads
+com.tcl.ttvs
+com.tcl.usercenter
+com.tcl.messagebox
+com.tcl.esticker
+com.tcl.partnercustomizer
+
+# TCL's own content tabs
+com.tcl.channelplus
+com.tcl.waterfall.overseas
+com.tcl.tv.tclhome_passive
+
+# Clutter
+com.tcl.guard
+com.tcl.notereminder
+com.tcl.hotelmenu
+
+?com.tcl.miracast                   Screen mirroring
+?com.tcl.MultiScreenInteraction_TV  T-Cast, TCL's phone app
+?com.tcl.ui_mediaCenter             Plays films from a USB stick
+?com.tcl.gallery                    Shows photos from a USB stick

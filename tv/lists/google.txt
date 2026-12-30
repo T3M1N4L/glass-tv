@@ -1,0 +1,38 @@
+# Google TV and Android TV. Turned off, never uninstalled; ./undo.sh brings it all back.
+# "~" keeps the app but stops it working in the background. "?" is only turned off if you say so.
+
+# Ads, tracking and usage reports
+com.google.android.adservices.api
+com.google.android.ext.adservices.api
+com.google.android.ondevicepersonalization.services
+com.google.android.federatedcompute
+com.google.android.feedback
+com.android.tv.feedbackconsent
+com.google.android.tv.remotecontrol.logging
+com.google.android.apps.tv.netoscope
+com.google.android.partnersetup
+
+# Google's screen savers (the new home screen has its own) and the old home screen's suggestions
+com.google.android.apps.tv.dreamx
+com.google.android.backdrop
+com.android.dreams.basic
+com.google.android.leanbacklauncher.recommendations
+
+# Phone parts with nothing to do on a TV
+com.google.android.syncadapters.calendar
+com.android.providers.calendar
+com.google.android.healthconnect.controller
+com.google.android.health.connect.backuprestore
+com.google.android.apps.tachyon
+com.android.printspooler
+android.autoinstalls.config.google.sabrina
+android.autoinstalls.config.google.gtvpai
+
+# Recommends videos to a home screen that's gone
+~com.google.android.youtube.tv
+
+?com.google.android.marvin.talkback    TalkBack, the screen reader
+?com.google.android.tts                Spoken voices, used by TalkBack and some Assistant answers
+?com.google.android.katniss            Google Assistant and the remote's mic button
+?com.google.android.play.games         Play Games
+?com.google.android.videos             Google TV app, for films bought from Google
